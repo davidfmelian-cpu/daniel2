@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import type { Telos } from "./data";
 
 // Subordinate tabs — warm, sentence-led.
@@ -31,17 +31,22 @@ export function Spark({ points=[38,42,40,45,48,52,51,56,58,62], color='var(--acc
 }
 
 const SPARK_SEEDS = {
-  business:  [36,39,42,44,47,50,52,55,58,60,61,62],
-  finances:  [48,49,51,53,54,57,58,59,60,61,61,62],
-  health:    [58,60,62,64,65,66,68,69,70,70,71,71],
-  work:      [30,31,34,36,38,40,42,43,45,46,47,48],
-  life:      [82,81,80,79,78,78,77,77,77,78,77,77],
+  health:        [58,60,62,64,65,66,68,69,70,70,71,71],
+  money:         [36,39,42,44,47,50,52,55,58,60,61,62],
+  freedom:       [30,31,34,36,38,40,42,43,45,46,47,48],
+  creative:      [48,49,51,53,54,57,58,59,60,61,61,62],
+  relationships: [82,81,80,79,78,78,77,77,77,78,77,77],
 } as const;
 
 type SubtabId = keyof typeof SPARK_SEEDS;
 
 export function SubTabs({ telos }: SubTabsProps) {
-  const [active, setActive] = useState<SubtabId>('business');
+  const [active, setActive] = useState<string>(telos.subtabs[0]?.id ?? 'business');
+  useEffect(() => {
+    if (!telos.subtabs.find(t => t.id === active)) {
+      setActive(telos.subtabs[0]?.id ?? 'business');
+    }
+  }, [telos.subtabs, active]);
   const tab = telos.subtabs.find(t=>t.id===active);
   const dim = telos.dimensions.find(d=>d.id===tab?.dim);
   if (!tab || !dim) return null;

@@ -86,7 +86,7 @@ interface MissionGoalsProps extends CommonSectionProps {
 }
 
 export function MissionGoals({ telos, missionId, onMission, onTrace, onOpenGoal, showIds, openFile }: MissionGoalsProps) {
-  const active = telos.missions.find((m) => m.id === missionId) ?? telos.missions[1];
+  const active = telos.missions.find((m) => m.id === missionId) ?? telos.missions[0];
   const metricMap: Record<string, Telos["metrics"][number]> = Object.fromEntries(
     telos.metrics.map((m) => [m.id, m]),
   );
@@ -649,6 +649,7 @@ export function Preferences({ telos, openFile }: PreferencesProps) {
         <div className="prefs-body">
           {list({ label: "Books", items: p.books, file: "BOOKS.md" })}
           {list({ label: "Films", items: p.films, file: "MOVIES.md" })}
+          {list({ label: "Music", items: p.music ?? [], file: "BANDS.md" })}
           {list({ label: "Anime", items: p.anime, file: "MOVIES.md" })}
           {list({ label: "Characters", items: p.characters, file: "AUTHORS.md" })}
           {list({ label: "Aphorisms", items: p.aphorisms, tone: "aph", file: "WISDOM.md" })}

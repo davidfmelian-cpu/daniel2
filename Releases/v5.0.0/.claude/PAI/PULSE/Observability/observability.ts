@@ -1408,7 +1408,7 @@ function parseNumberedList(content: string, heading: string): string[] {
     .slice(0, 10)
 }
 
-function parseBullets(content: string): string[] {
+export function parseBullets(content: string): string[] {
   return content.split("\n")
     .filter(l => /^[-*]\s/.test(l.trim()))
     .map(l => l.trim().replace(/^[-*]\s*/, ""))
@@ -2135,7 +2135,7 @@ function handleLifeGoals(): Response {
 
     return Response.json({
       mission: parseSections(mission),
-      goals: parseGoals(goalsRaw),
+      goals: parseNestedHeadings(goalsRaw, "G"),
       problems: parseSections(problems),
       strategies: parseSections(strategies),
       narratives: parseSections(narratives),
@@ -2175,6 +2175,7 @@ interface LifeGoalEntry {
   id: string
   text?: string
   title?: string
+  body?: string
   kpi?: string
   target?: string
   pct?: number
@@ -2216,11 +2217,11 @@ function asLifeGoals(value: unknown): LifeGoalEntry[] {
   ))
 }
 
-function cleanInlineMarkdown(value: string): string {
+export function cleanInlineMarkdown(value: string): string {
   return value.replace(/\*\*/g, "").replace(/\*/g, "").trim()
 }
 
-function firstParagraph(value: string): string {
+export function firstParagraph(value: string): string {
   const para = value.split(/\n\s*\n/).find((part) => part.trim().length > 0)
   return cleanInlineMarkdown(para ?? value).replace(/\s+/g, " ").trim()
 }
@@ -2231,7 +2232,7 @@ function parseHeadingText(heading: string, prefix: string, body: string): Parsed
   return { id: match[1], title: cleanInlineMarkdown(match[2]), body }
 }
 
-function parseNestedHeadings(body: string, prefix: string): ParsedHeading[] {
+export function parseNestedHeadings(body: string, prefix: string): ParsedHeading[] {
   const out: ParsedHeading[] = []
   let current: ParsedHeading | null = null
   let currentBody: string[] = []
@@ -2318,6 +2319,140 @@ async function handleTelosFilePut(req: Request): Promise<Response> {
   }
 }
 
+function readPrincipalName(): string {
+  try {
+    const cfg = readMd(join(PAI_DIR, "USER", "Config", "PAI_CONFIG.yaml"))
+    const m = cfg.match(/^\s*name:\s*"([^"]+)"/m)
+    return m ? m[1].trim() : "Principal"
+  } catch { return "Principal" }
+}
+
+function buildOwner(): { name: string; day: string; streak: number } {
+  const now = new Date()
+  const day = now.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+  return { name: readPrincipalName(), day, streak: 0 }
+}
+
+const DIM_COLORS: Record<string, string> = {
+  health: "--health", money: "--money", freedom: "--freedom",
+  creative: "--creative", relationships: "--relationships", rhythms: "--rhythms",
+}
+const DIM_LABELS: Record<string, string> = {
+  health: "Health", money: "Money", freedom: "Freedom",
+  creative: "Creative", relationships: "Relationships", rhythms: "Rhythms",
+}
+
+function buildDimensions(): { id: string; label: string; cur: number; ideal: number; velo: number; color: string }[] {
+  const IDEAL_DIR = join(TELOS_DIR, "IDEAL_STATE")
+  return Object.keys(DIM_COLORS).map((id) => {
+    const content = readMd(join(IDEAL_DIR, id.toUpperCase() + ".md"))
+    // Extract a numeric score if present e.g. "**Score:** 65"
+    const curM = content.match(/\*\*(?:Current Score|Score|Cur):\*\*\s*(\d+)/i)
+    const idealM = content.match(/\*\*(?:Ideal Score|Target Score|Ideal):\*\*\s*(\d+)/i)
+    return {
+      id,
+      label: DIM_LABELS[id],
+      cur: curM ? parseInt(curM[1]) : 0,
+      ideal: idealM ? parseInt(idealM[1]) : 0,
+      velo: 0,
+      color: DIM_COLORS[id],
+    }
+  })
+}
+
+export function firstBodyParagraph(content: string): string {
+  const paras = content.split(/\n\s*\n/)
+  for (const p of paras) {
+    const t = p.trim()
+    if (!t || t.startsWith("#") || t.startsWith("---") || t.startsWith(">") || t.length < 20) continue
+    return cleanInlineMarkdown(t).replace(/\s+/g, " ").trim()
+  }
+  return ""
+}
+
+function buildIdealState(): { horizon: string; note: string } {
+  const IDEAL_DIR = join(TELOS_DIR, "IDEAL_STATE")
+  let horizon = "2036"
+  let note = ""
+  for (const id of Object.keys(DIM_COLORS)) {
+    const content = readMd(join(IDEAL_DIR, id.toUpperCase() + ".md"))
+    if (!content) continue
+    const hM = content.match(/\*\*(?:Horizon|Target Date|By|Timeline):\*\*\s*(.+)/i)
+    if (hM && horizon === "2036") horizon = hM[1].trim()
+    if (!note) note = firstBodyParagraph(content)
+  }
+  if (!note) note = "Target state across " + Object.keys(DIM_COLORS).length + " life dimensions."
+  return { horizon, note }
+}
+
+export function extractSnapshotSection(snapshot: string, heading: string): string {
+  const re = new RegExp(`^##\\s+${heading}\\s*$`, "im")
+  const start = snapshot.search(re)
+  if (start === -1) return ""
+  const after = snapshot.slice(start).split(/^---$/m)[1] ?? snapshot.slice(start)
+  return firstBodyParagraph(after.split(/^##\s/m)[0])
+}
+
+function buildSubtabs(): { id: string; label: string; dim: string; cur: number; ideal: number; velo: number; target: string; top: string }[] {
+  const IDEAL_DIR = join(TELOS_DIR, "IDEAL_STATE")
+  const snapshot = readMd(join(TELOS_DIR, "CURRENT_STATE", "SNAPSHOT.md"))
+  const SNAPSHOT_SECTION: Record<string, string> = {
+    health: "Health", money: "Work", freedom: "Emotional Bandwidth",
+    relationships: "Marriage", creative: "Overall",
+  }
+  return Object.keys(DIM_COLORS)
+    .filter(id => id !== "rhythms")
+    .map(id => {
+      const idealContent = readMd(join(IDEAL_DIR, id.toUpperCase() + ".md"))
+      const snapshotText = extractSnapshotSection(snapshot, SNAPSHOT_SECTION[id] ?? "")
+      const top = snapshotText || firstBodyParagraph(idealContent) || ""
+      const curM = idealContent.match(/\*\*(?:Current Score|Score|Cur):\*\*\s*(\d+)/i)
+      const idealM = idealContent.match(/\*\*(?:Ideal Score|Target Score|Ideal):\*\*\s*(\d+)/i)
+      return {
+        id,
+        label: DIM_LABELS[id],
+        dim: id,
+        cur: curM ? parseInt(curM[1]) : 0,
+        ideal: idealM ? parseInt(idealM[1]) : 0,
+        velo: 0,
+        target: "ongoing",
+        top,
+      }
+    })
+}
+
+function buildPreferences(): Record<string, string[]> {
+  const books  = readMd(join(TELOS_DIR, "BOOKS.md"))
+  const movies = readMd(join(TELOS_DIR, "MOVIES.md"))
+  const bands  = readMd(join(TELOS_DIR, "BANDS.md"))
+  const authors = readMd(join(TELOS_DIR, "AUTHORS.md"))
+  const wisdom  = readMd(join(TELOS_DIR, "WISDOM.md"))
+
+  const clean = (s: string) => cleanInlineMarkdown(s.replace(/\(.*?\)/g, "").replace(/⭐/g, "")).trim()
+
+  const parsedBooks = parseBullets(books).slice(0, 14).map(clean).filter(Boolean)
+  const parsedFilms = parseBullets(movies).slice(0, 14).map(clean).filter(Boolean)
+  const parsedMusic = parseBullets(bands).slice(0, 20).filter(Boolean)
+  const parsedLiterature = parseBullets(authors).slice(0, 12).filter(Boolean)
+
+  const parsedAphorisms = wisdom
+    .split("\n")
+    .filter(l => l.trim().startsWith("> **") && l.trim().endsWith("**"))
+    .map(l => l.trim().replace(/^> \*\*/, "").replace(/\*\*$/, "").trim())
+    .filter(Boolean)
+
+  return {
+    books: parsedBooks,
+    films: parsedFilms,
+    anime: [],
+    characters: [],
+    aphorisms: parsedAphorisms,
+    hobbies: [],
+    literature: parsedLiterature,
+    music: parsedMusic,
+  }
+}
+
 async function handleTelosOverview(): Promise<Response> {
   try {
     const lifeResponse = handleLifeGoals()
@@ -2327,18 +2462,44 @@ async function handleTelosOverview(): Promise<Response> {
     const life = await lifeResponse.json() as LifeGoalsPayload
     const missions = parseSourceHeadings(asLifeSections(life.mission), "M").map((m) => ({
       id: m.id,
-      title: m.title,
+      horizon: m.title,
+      title: firstParagraph(m.body) || m.title,
     }))
-    const goals = asLifeGoals(life.goals).map((g) => ({
-      id: g.id,
-      title: cleanInlineMarkdown(g.title ?? g.text ?? g.id),
-      kpi: typeof g.kpi === "string" ? g.kpi : "",
-      target: typeof g.target === "string" ? g.target : "",
-      pct: typeof g.pct === "number" ? g.pct : 0,
-      delta: null,
-      dims: [],
-      metrics: [],
-    }))
+    const goals = asLifeGoals(life.goals).map((g) => {
+      const body = g.body ?? ""
+      const bodyField = (name: string): string => {
+        const m = body.match(new RegExp(`\\*\\*${name}:\\*\\*\\s*(.+)`, "i"))
+        return m ? cleanInlineMarkdown(m[1].trim()) : ""
+      }
+      const status = bodyField("Status") || (typeof g.kpi === "string" ? g.kpi : "")
+      const target = bodyField("Target") || bodyField("Signal of progress") || (typeof g.target === "string" ? g.target : "")
+      const area = bodyField("Area")
+      const AREA_TO_DIM: Record<string, string> = {
+        health: "health", money: "money", financial: "money", finance: "money",
+        freedom: "freedom", personal: "freedom", identity: "freedom", autonomy: "freedom",
+        relationships: "relationships", relationship: "relationships", social: "relationships", family: "relationships",
+        creative: "creative", creativity: "creative", art: "creative",
+        career: "money", work: "money", professional: "money",
+        rhythms: "rhythms", routine: "rhythms", habits: "rhythms",
+      }
+      const TELOS_DIMS = new Set(Object.values(AREA_TO_DIM))
+      const dims = area
+        ? [...new Set(area.split(/[/,]/).map(s => {
+            const word = s.trim().toLowerCase().split(/\s+/)[0]
+            return AREA_TO_DIM[word] ?? (TELOS_DIMS.has(word) ? word : null)
+          }).filter(Boolean) as string[])]
+        : []
+      return {
+        id: g.id,
+        title: cleanInlineMarkdown(g.title ?? g.text ?? g.id),
+        kpi: status,
+        target,
+        pct: typeof g.pct === "number" ? g.pct : 0,
+        delta: null,
+        dims,
+        metrics: [],
+      }
+    })
     const problems = parseSourceHeadings(asLifeSections(life.problems), "P").map((p) => ({
       id: p.id,
       title: p.title,
@@ -2357,9 +2518,9 @@ async function handleTelosOverview(): Promise<Response> {
     }))
 
     return Response.json({
-      owner: null,
-      idealState: null,
-      dimensions: null,
+      owner: buildOwner(),
+      idealState: buildIdealState(),
+      dimensions: buildDimensions(),
       snapshot: null,
       problems,
       missions,
@@ -2372,8 +2533,8 @@ async function handleTelosOverview(): Promise<Response> {
       budget: null,
       recommendations: null,
       stranded: null,
-      subtabs: null,
-      preferences: null,
+      subtabs: buildSubtabs(),
+      preferences: buildPreferences(),
       narrativeSeed: null,
     })
   } catch (err) {
